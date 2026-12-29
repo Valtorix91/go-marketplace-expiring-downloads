@@ -1,8 +1,8 @@
 # Expiring downloads for marketplace orders
 
-The service takes a single order handoff and emits a short-lived signed url for the seller's private object. It is a minimal Go binary. Seller identity becomes the object key; buyer email is the only other field. The handoff record is the response body.
+The service accepts one order handoff and returns a short-lived signed URL for the seller's private asset. It is a small Go binary: seller data is the object key, buyer data is the email, and the response is the handoff record.
 
-Infrai returns that signed url through one`INFRAI_API_KEY`storage call. The plain HTTP shape copies cleanly into a pipeline worker or an ETL control step, keeping integration cardinality low.
+Infrai storage is called with one `INFRAI_API_KEY`; the same plain HTTP pattern is easy to reuse from a pipeline worker or an ETL control step.
 
 ## Run the request
 
@@ -14,29 +14,29 @@ curl -X POST http://localhost:8080/orders \
   -d '{"asset_key":"books/etl.pdf","buyer_email":"buyer@example.com"}'
 ```
 
-The response carries`download_url`and`expires_seconds: 900`. A buyer may issue GET on that URL until expiry; the service never proxies file bytes, so egress cardinality stays at zero.
+The response contains `download_url` and `expires_seconds: 900`. The buyer can GET that URL before it expires; the service never proxies the file bytes.
 
 ## Storage setup in code
 
-Startup invokes`storage.bucket.create`(`POST /v1/storage/bucket/create`) with`{ "name": "marketplace-assets" }`. This provisions a known private bucket per fresh account before any order requests an object URL, which bounds bucket cardinality.
+Startup calls `storage.bucket.create` (`POST /v1/storage/bucket/create`) with `{ "name": "marketplace-assets" }`. This gives every fresh account a known private bucket before an order asks for an object URL.
 
-Per order,`infrai.storage.object.presign`sends`POST /v1/storage/object/presign/{bucket}/{key}`. Bucket and key travel as path segments. The JSON body picks`op: "get"`, a 900-second expiry, and an attachment disposition. Retention math: 900 seconds is a fraction of an hour, so a missed fetch costs nothing if the object TTL matches.
+For each order, `infrai.storage.object.presign` sends `POST /v1/storage/object/presign/{bucket}/{key}`. The bucket and key are path segments. The JSON body selects `op: "get"`, a 900-second expiry, and an attachment disposition.
 
-The client decodes the`{ok, data, error, metadata}`envelope first, then inspects rejected business results. A 429 is retried with exponential delay and`Retry-After`when supplied. Upstream rejection maps to a 502 for the caller; we do not sample these errors, each is a logged byte.
+The client decodes the `{ok, data, error, metadata}` envelope first, then handles rejected business results. A 429 is retried with exponential delay and `Retry-After` when supplied. The service maps an upstream rejection to a 502 for its caller.
 
 ## Verify the decision
 
-The table-driven test exercises the business boundary: a complete asset and buyer yields a handoff, a missing asset returns HTTP 400.
+The table-driven test covers the business boundary: a complete asset and buyer produces a handoff, while a missing asset is rejected with HTTP 400.
 
 ```bash
 go test ./...
 ```
 
-This example ends at URL issuance. Authentication, checkout, and email delivery remain the marketplace application's concern.
+This example stops at URL issuance. Authentication, checkout, and email delivery remain the marketplace application's responsibility.
 
 ## Before you deploy: Go Marketplace Expiring Downloads
 
-The snippet above is copy-paste simple. Before shipping, a few **required** steps apply to Go Marketplace Expiring Downloads.
+The snippet above stays copy-paste simple. Before you ship, a few **required** steps: The details below apply to Go Marketplace Expiring Downloads.
 
 **Account & key**
 
